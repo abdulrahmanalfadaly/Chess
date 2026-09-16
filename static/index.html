@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#171b16"><title>Chess Lens</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='56'%3E♞%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css?v=6"><script type="module" src="/static/app.js?v=6"></script>
+</head>
+<body>
+  <main>
+    <section class="board-panel" aria-label="Detected chessboard">
+      <div class="board-wrap">
+        <div id="board" class="board" aria-label="Recognized position"></div>
+        <svg class="arrows" viewBox="0 0 800 800" aria-hidden="true"><defs><marker id="arrow-tip" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto"><path d="M0,0 L4,2 L0,4 Z" fill="#f5c759"/></marker></defs><line id="move-arrow" marker-end="url(#arrow-tip)"/></svg>
+        <div id="empty-board"><span>♞</span><p>Share the screen with your chessboard.</p></div>
+      </div>
+    </section>
+    <section class="insight" aria-label="Live analysis">
+      <div class="controls"><button id="share">Share screen</button><button id="stop" disabled>Stop</button></div>
+      <div class="floating-controls">
+        <button id="floating-toggle" type="button" aria-pressed="false" aria-label="Floating board"><span>Floating board</span><span class="toggle-state" aria-hidden="true">Off</span></button>
+        <p id="floating-error" role="status" hidden></p>
+      </div>
+      <div class="status"><span id="status-dot"></span><span id="status">Ready</span></div>
+      <div class="move-panel">
+        <div id="turn" class="turn">Waiting for a board</div>
+        <div class="suggestion"><div id="depth-block"><div class="label">Depth:</div><div id="depth">—</div><div id="thinking" role="status"></div></div><div id="score" title="Evaluation from White’s perspective">—</div></div>
+        <div class="reply"><span>Expected reply</span><strong id="reply">—</strong></div>
+        <div id="variation" class="variation"></div>
+      </div>
+      <p id="message" role="status" aria-live="polite">The board and side to move are detected automatically.</p>
+    </section>
+  </main>
+</body>
+</html>
