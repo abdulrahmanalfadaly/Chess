@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#171b16"><title>Chess Lens</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='56'%3E♞%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=7"><script type="module" src="/static/app.js?v=7"></script>
+  <link rel="stylesheet" href="/static/style.css?v=9"><script type="module" src="/static/app.js?v=9"></script>
 </head>
 <body>
   <main>
@@ -22,6 +22,13 @@
         <p id="arrow-note" role="status" hidden>Share a window to see the arrow on your screen.</p>
         <button id="floating-toggle" type="button" aria-pressed="false" aria-label="Floating board"><span>Floating board</span><span class="toggle-state" aria-hidden="true">Off</span></button>
         <p id="floating-error" role="status" hidden></p>
+        <fieldset id="depth-level">
+          <legend>Search depth</legend>
+          <label title="Stops at depth 12"><input type="radio" name="depth" value="low"><span>Low</span></label>
+          <label title="Stops at depth 18"><input type="radio" name="depth" value="medium"><span>Medium</span></label>
+          <label title="Stops at depth 24"><input type="radio" name="depth" value="high"><span>High</span></label>
+          <label title="Keeps searching"><input type="radio" name="depth" value="max" checked><span>Max</span></label>
+        </fieldset>
       </div>
       <div class="status"><span id="status-dot"></span><span id="status">Ready</span></div>
       <div class="move-panel">

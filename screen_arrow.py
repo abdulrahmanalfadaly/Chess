@@ -13,6 +13,8 @@ import numpy as np
 ARROW_BGR = (89, 199, 245)  # Same gold as #move-arrow in static/style.css.
 OPACITY = .85
 FOLLOW_SECONDS = .03
+# Premultiplied B, G, R, and alpha for each level of mask coverage.
+_CHANNELS = [np.round(np.arange(256) * OPACITY * value / 255).astype(np.uint8) for value in (*ARROW_BGR, 255)]
 
 
 def window_handle(label):
@@ -62,12 +64,7 @@ def draw_arrow(width, height, source, target, orientation):
     # OpenCV takes fixed-point coordinates; 4 fractional bits keep edges smooth.
     cv2.fillPoly(mask, [np.round(outline * 16).astype(np.int32)], 255, cv2.LINE_AA, shift=4)
     cv2.circle(mask, tuple(int(v) for v in np.round(start * 16)), round(half * 16), 255, -1, cv2.LINE_AA, shift=4)
-    alpha = mask.astype(np.float32) * OPACITY
-    image = np.empty((height, width, 4), np.uint8)
-    for channel, value in enumerate(ARROW_BGR):
-        image[:, :, channel] = np.round(alpha * value / 255)
-    image[:, :, 3] = np.round(alpha)
-    return image
+    return cv2.merge([cv2.LUT(mask, table) for table in _CHANNELS])
 
 
 class ScreenArrow:

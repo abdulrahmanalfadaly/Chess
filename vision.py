@@ -11,13 +11,12 @@ SYMBOLS = "PNBRQKpnbrqk"
 def grid_samples(image, rect):
     x, y, size = rect
     cell = size / 8
-    points = []
-    for row in range(8):
-        for col in range(8):
-            points.append([image[min(image.shape[0]-1, int(y+(row+dy)*cell)),
-                                 min(image.shape[1]-1, int(x+(col+dx)*cell))]
-                           for dx, dy in ((.12,.12),(.88,.12),(.12,.88),(.88,.88))])
-    return np.median(np.array(points, dtype=np.float32), axis=1)
+    offsets = (np.arange(8)[:, None] + np.array((.12, .88))) * cell
+    rows = np.minimum(image.shape[0]-1, (y+offsets).astype(int))
+    cols = np.minimum(image.shape[1]-1, (x+offsets).astype(int))
+    points = image[rows[:, None, :, None], cols[None, :, None, :]].reshape(64, 4, 3).astype(np.float32)
+    # The median of four samples is the mean of the middle two.
+    return (points.sum(axis=1) - points.min(axis=1) - points.max(axis=1)) / 2
 
 
 def grid_score(image, rect):
@@ -37,6 +36,8 @@ def grid_score(image, rect):
 def floating_board_regions(image):
     """Find main-window and popup slate outlines; color matches static/style.css."""
     mask = cv2.inRange(image, (74, 54, 34), (122, 102, 82))
+    if cv2.countNonZero(mask) < 200:
+        return []  # Far too few pixels for an outline; skip the contour search.
     # JPEG chroma subsampling can break a thin outline after screen downscaling.
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -293,6 +294,7 @@ class Recognizer:
         self._rebuild()
 
     def _rebuild(self):
+        self._previous = None
         self.labels = [symbol for symbol, values in self.templates.items() for v in values if v is not None]
         self.matrix = np.stack([v for values in self.templates.values() for v in values if v is not None])
 
@@ -314,18 +316,21 @@ class Recognizer:
         self.custom = True
         self._rebuild()
 
+    def _classify(self, cell):
+        vector = feature(cell)
+        if vector is None:
+            return None, 0.
+        errors = np.mean((self.matrix-vector)**2,axis=1)
+        best = int(np.argmin(errors))
+        return self.labels[best], float(errors[best])
+
     def read(self, cells):
-        symbols, confidences, uncertain = [], [], []
-        for index, cell in enumerate(cells):
-            vector = feature(cell)
-            if vector is None:
-                symbols.append(None)
-                continue
-            errors = np.mean((self.matrix-vector)**2,axis=1)
-            best = int(np.argmin(errors))
-            error = float(errors[best])
-            symbols.append(self.labels[best])
-            confidences.append(max(0.,1-error*8))
-            if error > .055:
-                uncertain.append(index)
+        # A move changes only a few squares; reuse the result for identical ones.
+        previous = self._previous
+        results = [previous[1][index] if previous and np.array_equal(cell, previous[0][index])
+                   else self._classify(cell) for index, cell in enumerate(cells)]
+        self._previous = (cells, results)
+        symbols = [symbol for symbol, _ in results]
+        confidences = [max(0.,1-error*8) for symbol, error in results if symbol]
+        uncertain = [index for index, (symbol, error) in enumerate(results) if symbol and error > .055]
         return symbols, (min(confidences) if confidences else 0), uncertain

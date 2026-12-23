@@ -12,7 +12,7 @@ First setup needs Windows x64, Python 3.11+, and internet access. It downloads t
 
 **Floating board:** game-tab sharing opens the floating board automatically after you choose the source, and so does window sharing when the on-screen arrow is off. Monitor sharing keeps the manual setting. The **Floating board** button in the main window still turns it on or off. A small, always-on-top window shows only the board and live move arrow. Drag it beside the chessboard on your shared screen; resize it by its edges. Turn the same option off or close the popup to hide it. Keep the main Chess Lens tab open. Stopping capture or losing the source clears the pieces and suggestion in both displays. Slim slate outlines on the main board and popup let the screen reader ignore its own displays when sharing an entire monitor; keep the actual chessboard unobstructed.
 
-Switching windows or tabs keeps capture running. Chrome and Edge read frames directly from the capture track without waiting for a background video element to play. Temporarily unavailable sources show a waiting state and resume automatically; a dropped local connection is retried with the existing capture permission. Returning to Chess Lens requests a fresh frame. Closing the shared source or ending screen sharing clears the board. If the browser ends screen sharing, use **Share screen** to grant a new capture session.
+Switching windows or tabs keeps capture running. Chrome and Edge read frames directly from the capture track, and only the board's pixels are sent to the local server when they change. Nothing waits on page timers, which browsers slow down in covered tabs. Temporarily unavailable sources show a waiting state and resume automatically; a dropped local connection is retried with the existing capture permission. Returning to Chess Lens requests a fresh frame. Closing the shared source or ending screen sharing clears the board. If the browser ends screen sharing, use **Share screen** to grant a new capture session.
 
 Choose **Window** to follow whichever tab is visible in that browser window. Choosing a single game tab captures only that tab. The picker excludes Chess Lens's own tab to avoid accidentally sharing the preview itself; its containing browser window remains selectable.
 
@@ -20,11 +20,11 @@ Choose **Window** to follow whichever tab is visible in that browser window. Cho
 
 - Detects the 8×8 board and refines its square boundaries at different screen scales.
 - Reads board orientation from the rank labels. Keep Chess.com's coordinates visible.
-- Uses the two last-move highlights to identify the piece that just moved, then analyzes the opposite side. Legal move tracking follows subsequent moves.
+- Uses the two last-move highlights to identify the piece that just moved, then analyzes the opposite side. Legal move tracking follows subsequent moves. A legal move that matches both highlighted squares is accepted at once; anything else must stay unchanged briefly, so a piece caught mid-animation is not mistaken for a move.
 - Automatically recovers after missed moves, moving/resizing the board, a new game, or jumping backward/forward through an analysis board.
-- Starts an unlimited Stockfish search, displays the first available result, and pushes deeper results as they arrive. A board change cancels the previous search immediately. Repeated frames of the same position keep the existing search running.
+- Starts a Stockfish search, displays the first available result, and pushes deeper results as they arrive. **Search depth** sets where it stops: Low (12), Medium (18), High (24), or Max (keeps searching). The first move appears equally fast at every level; lower levels use less battery. A board change cancels the previous search immediately. Repeated frames of the same position keep the existing search running.
 - Uses up to 4 search threads (half the logical CPU count, minimum 1) and 512 MB of engine memory. On the tested i7-1165G7 this uses 4 threads, with CPU capacity available for capture and recognition. The app analyzes one primary line to focus the search on the strongest move.
-- Shows the best move with an arrow, the predicted reply, the line, evaluation from White's perspective, and a large **Depth:** display. Depth turns gold with **MAX DEPTH REACHED** at the bundled engine's actual ceiling (245). A depth that stays unchanged while searching does not count as reaching the maximum. There are no manual turn, board-selection, or analysis-time controls.
+- Shows the best move with an arrow, the predicted reply, the line, evaluation from White's perspective, and a large **Depth:** display. Depth turns gold with **MAX DEPTH REACHED** at the bundled engine's actual ceiling (245). A depth that stays unchanged while searching does not count as reaching the maximum. There are no manual turn or board-selection controls.
 
 Use Chess Lens for analysis boards, finished games, and positions you set up yourself. Engine help during live or rated play breaks Chess.com's fair-play rules.
 
@@ -43,7 +43,7 @@ Use Chess.com's **2D Neo pieces**, with the whole board and its coordinate label
 
 Tests cover both supplied screenshots and scaled copies, orientation, automatic turn detection, quick replies, takebacks, special moves, recovery after missed moves, cross-origin rejection, continuously deepening Stockfish results, stale-result rejection, and WebSocket updates without additional frames.
 
-`tests/browser_harness.py` serves the unchanged app plus test screenshots on a separate test server. Browser verification feeds those screenshots through a real canvas MediaStream to exercise Share screen, video capture, JPEG transmission, recognition, and result rendering. This verifies the capture pipeline without automating the user's OS permission chooser.
+`tests/browser_harness.py` serves the unchanged app plus test screenshots on a separate test server. Browser verification feeds those screenshots through a real canvas MediaStream to exercise Share screen, video capture, raw frame transmission, recognition, and result rendering. This verifies the capture pipeline without automating the user's OS permission chooser.
 
 ## Development and sources
 

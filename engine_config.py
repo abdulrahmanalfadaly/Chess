@@ -11,6 +11,8 @@ BUNDLED_ENGINE = ROOT / "engine" / ENGINE_TAG / "stockfish" / ENGINE_BINARY
 # Stockfish 19 src/types.h MAX_PLY=246; src/search.cpp searches through MAX_PLY-1.
 BUNDLED_MAX_DEPTH = 245
 HASH_MB = 512
+# Where the search stops for each depth setting; None keeps searching.
+DEPTH_LEVELS = {"low": 12, "medium": 18, "high": 24, "max": None}
 
 
 def analysis_threads():

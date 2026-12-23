@@ -1,5 +1,6 @@
-import {FloatingBoard} from './floating-board.js?v=7';
-import {ScreenFrames} from './screen-frames.js?v=7';
+import {FloatingBoard} from './floating-board.js?v=9';
+import {ScreenFrames} from './screen-frames.js?v=9';
+import {setWorkerTimeout,clearWorkerTimeout} from './worker-timer.js?v=9';
 
 const $ = id => document.getElementById(id);
 let stream=null, frames=null, socket=null, timer=null, watchdog=null, active=false;
@@ -8,6 +9,10 @@ let choosing=false;
 let captureJob=null, pendingFrame=null, captureEpoch=0, sourcePaused=false;
 let recovering=null, retryTimer=null;
 let arrowOn=true;
+const depthInputs=[...document.querySelectorAll('#depth-level input')];
+// region: the part of the frame holding the board. fresh: a frame arrived that has
+// not been read yet. sent: the last pixels the server read, while still current.
+let region=null, fresh=false, sent=null, checkedAt=0;
 const names={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
 
 function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
@@ -85,9 +90,36 @@ function syncArrow(ws=socket){
   if(stream&&ws?.readyState===WebSocket.OPEN)
     ws.send(JSON.stringify({type:'source',label:stream.getVideoTracks()[0].label,arrow:arrowOn}));
 }
-function schedule(delay=35){clearTimeout(timer);if(active)timer=setTimeout(()=>{timer=null;captureFrame();},delay);}
+function schedule(delay){clearWorkerTimeout(timer);timer=active?setWorkerTimeout(()=>{timer=null;captureFrame();},delay):null;}
+function syncDepth(ws=socket){
+  if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'depth',level:depthInputs.find(input=>input.checked).value}));
+}
+function boardRegion(rect,{width,height}){
+  if(!rect||!width)return null;
+  // Even edges suit video pixels; the margin shows the outline of our own displays.
+  const [left,top,size]=rect,margin=16,even=value=>value-value%2;
+  const x=even(Math.max(0,left-margin)),y=even(Math.max(0,top-margin));
+  return {x,y,width:even(Math.min(width-x,size+margin*2+2)),height:even(Math.min(height-y,size+margin*2+2)),frameWidth:width,frameHeight:height};
+}
+function samePixels(a,b){
+  if(!(a instanceof ArrayBuffer)||!(b instanceof ArrayBuffer)||a.byteLength!==b.byteLength||a.byteLength%8)return false;
+  const x=new BigUint64Array(a),y=new BigUint64Array(b);
+  for(let i=0;i<x.length;i++)if(x[i]!==y[i])return false;
+  return true;
+}
+function frameArrived(){
+  fresh=true;
+  // Read a known board at once. While searching, the timer sets a gentler pace.
+  if(region||timer===null)captureFrame();
+}
+function continueAfter(data,request){
+  if(data.status==='ready'&&!fresh)return; // Nothing changes until the next frame.
+  if(fresh&&region)captureFrame();
+  else if(request.cropped&&!region)captureFrame(); // The board moved: search the whole frame.
+  else schedule(data.status==='settling'?25:100);
+}
 function invalidateCapture(text,pauseAnalysis=true){
-  captureEpoch++;captureJob=null;
+  captureEpoch++;captureJob=null;region=null;sent=null;
   const previousAnalysis=pauseAnalysis?null:lastAnalysis;
   clearPosition(text);
   // Hide the old result until a fresh frame confirms its position, then reuse
@@ -120,19 +152,25 @@ async function captureFrame(){
   if(socket?.readyState!==WebSocket.OPEN){recoverConnection();return;}
   const job={ws:socket,generation,epoch:captureEpoch,started:Date.now()};captureJob=job;
   try{
-    const blob=await frames.jpeg();
+    // Now and then read everything, in case the board is no longer where it was.
+    const whole=!region||Date.now()-checkedAt>5000;
+    fresh=false;
+    const image=await frames.read(whole?null:region);
     if(captureJob!==job||!active||job.generation!==generation||job.epoch!==captureEpoch||socket!==job.ws||sourcePaused||track.muted)return;
-    if(!blob){invalidateCapture('Waiting for the shared window…');return;}
-    pendingFrame={...job,started:Date.now()};
-    job.ws.send(blob);
+    if(!image){invalidateCapture('Waiting for the shared window…');schedule(100);return;}
+    if(image.cropped&&samePixels(image.data,sent))return;
+    if(!image.cropped)checkedAt=Date.now();
+    pendingFrame={...job,started:Date.now(),cropped:image.cropped,image};
+    job.ws.send(image.data);
   }catch(error){
     if(captureJob===job&&active){
       pendingFrame=null;invalidateCapture('Reading the shared screen…');
       console.warn('[capture] Retrying frame:',error.message);
+      schedule(100);
     }
   }finally{
     if(captureJob===job)captureJob=null;
-    if(active&&!captureJob&&!pendingFrame)schedule(100);
+    if(active&&!captureJob&&!pendingFrame&&fresh&&region)captureFrame();
   }
 }
 async function connect(){
@@ -143,12 +181,16 @@ async function connect(){
     if(data.type==='frame'||data.type==='error'){
       const request=pendingFrame;pendingFrame=null;
       if(request?.epoch===captureEpoch&&!sourcePaused){
-        if(data.type==='frame')showFrame(data);
-        else{clearPosition();message(data.message,true);}
+        if(data.type==='frame'){
+          region=boardRegion(data.rect,request.image);
+          sent=data.status==='ready'?request.image.data:null;
+          showFrame(data);
+          continueAfter(data,request);
+          return;
+        }
+        region=null;sent=null;clearPosition();message(data.message,true);
       }
-      // A response already provides backpressure. Avoid background-tab timer
-      // throttling between frames while the user works in the captured window.
-      if(document.hidden&&!sourcePaused)captureFrame();else schedule();
+      schedule(100);
     }else if(data.type==='analysis'&&!sourcePaused)showAnalysis(data);
   };
   await new Promise((resolve,reject)=>{
@@ -158,7 +200,7 @@ async function connect(){
     ws.onclose=()=>{clearTimeout(timeout);reject(new Error('Connection closed while connecting.'));};
   });
   if(ws!==socket){ws.close();return;}
-  syncArrow(ws);
+  syncArrow(ws);syncDepth(ws);
   ws.onclose=()=>{if(ws===socket&&active){socket=null;recoverConnection();}};
 }
 async function recoverConnection(){
@@ -166,7 +208,7 @@ async function recoverConnection(){
   if(!active||recovering===token||sourcePaused)return;
   recovering=token;clearTimeout(retryTimer);
   const previous=socket;socket=null;previous?.close();
-  pendingFrame=null;captureJob=null;captureEpoch++;
+  pendingFrame=null;captureJob=null;captureEpoch++;region=null;sent=null;
   clearPosition('Reconnecting to the local engine…');status('Reconnecting');message('Reconnecting automatically…');
   try{
     await connect();
@@ -200,7 +242,9 @@ async function share(){
   let next;
   try{
     next=await navigator.mediaDevices.getDisplayMedia({
-      video:{frameRate:15,displaySurface:'window'},audio:false,
+      // Frames are only delivered when the picture changes. The mouse pointer would
+      // cover pieces and cause needless reads, so leave it out.
+      video:{frameRate:{ideal:60},displaySurface:'window',cursor:'never'},audio:false,
       monitorTypeSurfaces:'include',selfBrowserSurface:'exclude',surfaceSwitching:'include',
     });
     // Choosing a source renews user activation. Open now, before any network
@@ -209,7 +253,7 @@ async function share(){
     const surface=next.getVideoTracks()[0].getSettings().displaySurface;
     if(surface==='browser'||(surface==='window'&&!(arrowOn&&canDrawOnScreen(next))))floatingBoard.open();
     stop();const token=generation;stream=next;
-    frames=new ScreenFrames(next,()=>{if(active&&stream===next)captureFrame();});
+    frames=new ScreenFrames(next,()=>{if(active&&stream===next)frameArrived();});
     const track=next.getVideoTracks()[0];
     track.addEventListener('ended',()=>{if(stream===next)stop();});
     track.addEventListener('mute',()=>{if(stream===next)pauseSource();});
@@ -227,7 +271,7 @@ async function share(){
   }finally{choosing=false;$('share').disabled=false;}
 }
 function stop(){
-  active=false;generation++;captureEpoch++;clearTimeout(timer);clearInterval(watchdog);clearTimeout(retryTimer);
+  active=false;generation++;captureEpoch++;clearWorkerTimeout(timer);timer=null;region=null;sent=null;clearInterval(watchdog);clearTimeout(retryTimer);
   captureJob=null;pendingFrame=null;sourcePaused=false;recovering=null;
   const ws=socket;socket=null;ws?.close();
   const old=stream;stream=null;old?.getTracks().forEach(track=>track.stop());
@@ -238,6 +282,11 @@ function stop(){
 }
 $('share').onclick=share;$('stop').onclick=stop;
 $('arrow-toggle').onclick=()=>{arrowOn=!arrowOn;syncArrow();};
+for(const input of depthInputs){
+  input.checked=input.value===(localStorage.getItem('depth')||'max');
+  input.onchange=()=>{localStorage.setItem('depth',input.value);syncDepth();};
+}
+if(!depthInputs.some(input=>input.checked))depthInputs.at(-1).checked=true;
 window.addEventListener('pagehide',stop);
 window.addEventListener('focus',resumeSource);
 window.addEventListener('pageshow',()=>{if(active)resumeSource();});

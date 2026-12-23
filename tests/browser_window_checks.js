@@ -1,5 +1,5 @@
 // Run after browser_recovery.js, choosing its 'window' surface and clicking Share.
-// Uses the real stream reader, JPEG encoding, server, engine, and PiP window.
+// Uses the real stream reader, raw frame transfer, server, engine, and PiP window.
 (async () => {
   const t = window.recoveryTest, results = [];
   const assert = (ok, name) => { if (!ok) throw new Error(name); results.push(name); };
@@ -31,16 +31,16 @@
   t.draw('after-white-pawn');
   await t.waitFor(() => document.getElementById('turn').textContent === 'Black to move' && live());
 
-  const encode = OffscreenCanvas.prototype.convertToBlob;
+  const copy = VideoFrame.prototype.copyTo;
   let calls = 0;
-  OffscreenCanvas.prototype.convertToBlob = function(...args) {
-    if (++calls === 1) return Promise.reject(new Error('Injected encoding failure'));
-    return encode.apply(this, args);
+  VideoFrame.prototype.copyTo = function(...args) {
+    if (++calls === 1) return Promise.reject(new Error('Injected copy failure'));
+    return copy.apply(this, args);
   };
   try {
     await t.waitFor(() => calls > 2 && live());
-    assert(true, 'Encoding failure recovers automatically');
-  } finally { OffscreenCanvas.prototype.convertToBlob = encode; }
+    assert(true, 'A failed frame copy recovers automatically');
+  } finally { VideoFrame.prototype.copyTo = copy; }
 
   t.dropNextFrame = true;
   const sockets = t.sockets.length;

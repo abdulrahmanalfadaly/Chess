@@ -8,6 +8,8 @@ import webbrowser
 import uvicorn
 
 PORT = 8765
+# Uncompressed frames stay on this PC, where compressing them only adds delay.
+MAX_FRAME_BYTES = 40_000_000
 URL = f"http://127.0.0.1:{PORT}"
 
 
@@ -38,5 +40,6 @@ if __name__ == "__main__":
     else:
         print(f"Chess Lens: {URL}\nClose this window to stop the server.")
         threading.Thread(target=open_when_ready, daemon=True).start()
-        uvicorn.run("app:app", host="127.0.0.1", port=PORT, log_level="warning", ws_max_size=8_000_000)
+        uvicorn.run("app:app", host="127.0.0.1", port=PORT, log_level="warning",
+                    ws_max_size=MAX_FRAME_BYTES, ws_per_message_deflate=False)
 

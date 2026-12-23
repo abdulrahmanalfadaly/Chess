@@ -17,7 +17,8 @@ def engine_path():
 
 
 class Engine:
-    def __init__(self):
+    def __init__(self, on_update=None):
+        self._on_update = on_update
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._closed = False
@@ -28,6 +29,8 @@ class Engine:
         self._latest = None
         self._active = None
         self._failure = None
+        self._limit = None
+        self._limit_stop = False
         self.process = None
         self._thread = threading.Thread(target=self._run, daemon=True, name="stockfish-search")
         self._thread.start()
@@ -54,6 +57,33 @@ class Engine:
             self._publish(generation, key, {"error": failure, "lines": []})
         return generation
 
+    def set_depth(self, limit):
+        """Change where searches stop (None: never) without discarding the current move."""
+        with self._lock:
+            if limit == self._limit:
+                return
+            self._limit = limit
+            active = self._active
+            deep_enough = self._deep_enough()
+            if active is not None and deep_enough:
+                self._limit_stop = True
+        if active is None:
+            if not deep_enough:
+                self._wake.set()  # Continue a search that an earlier limit ended.
+        elif deep_enough:
+            try:
+                active.stop()
+            except chess.engine.EngineError:
+                pass
+
+    def _deep_enough(self):
+        """Whether the current result needs no more searching. Call with the lock held."""
+        lines = self._latest.get("lines") if self._latest else None
+        if not lines:
+            return False
+        return self._latest.get("search_state") == "max_depth" or (
+            self._limit is not None and lines[0]["depth"] >= self._limit)
+
     def snapshot(self):
         with self._lock:
             return self._latest
@@ -65,6 +95,8 @@ class Engine:
             self._sequence += 1
             self._latest = {"type": "analysis", "position_id": generation,
                             "sequence": self._sequence, "fen": fen, **data}
+        if self._on_update:
+            self._on_update()
 
     def _finish_search(self, generation, fen):
         with self._lock:
@@ -82,7 +114,8 @@ class Engine:
             path = engine_path()
             if path is None or not path.is_file():
                 raise RuntimeError("Stockfish is missing. Run setup_app.py and restart.")
-            kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+            # Below-normal priority lets a new frame or arrow interrupt the search threads.
+            kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {}
             self.process = chess.engine.SimpleEngine.popen_uci(str(path), timeout=10, **kwargs)
             self.process.configure({"Threads": analysis_threads(), "Hash": HASH_MB})
             max_depth = BUNDLED_MAX_DEPTH if not os.environ.get("STOCKFISH_PATH") and self.process.id.get("name") == ENGINE_NAME else None
@@ -93,7 +126,10 @@ class Engine:
                     if self._closed:
                         break
                     board, generation = self._requested, self._generation
-                if board is None:
+                    done = self._deep_enough()
+                    known = self._latest if self._latest and self._latest.get("lines") else None
+                    self._limit_stop = False
+                if board is None or done:
                     continue
                 fen = board.fen()
                 # Stockfish 19 exits on malformed positions. Keep bad recognition
@@ -107,6 +143,12 @@ class Engine:
                                                     "result": outcome.result(), "lines": []})
                     continue
                 started = time.perf_counter()
+                # When continuing a finished search, keep its move until this one is as deep.
+                known_depth = known["lines"][0]["depth"] if known else 0
+                if known:
+                    self._publish(generation, fen, {key: value for key, value in known.items()
+                                                    if key not in ("type", "position_id", "sequence", "fen")}
+                                  | {"search_state": "searching"})
                 # No time/depth limit: publish early, continue iterative deepening.
                 analysis = self.process.analysis(board, multipv=1)
                 with self._lock:
@@ -123,6 +165,8 @@ class Engine:
                             break
                         pv = info.get("pv")
                         if not pv or "score" not in info or info.get("upperbound") or info.get("lowerbound"):
+                            continue
+                        if info.get("depth", 0) < known_depth:
                             continue
                         work = board.copy()
                         variation = []
@@ -147,6 +191,13 @@ class Engine:
                             # Release its CPU while keeping the final result visible.
                             analysis.stop()
                             break
+                        with self._lock:
+                            reached = generation == self._generation and self._deep_enough()
+                            if reached:
+                                self._limit_stop = True
+                        if reached:
+                            analysis.stop()
+                            break
                 finally:
                     analysis.stop()
                     analysis.wait()
@@ -154,6 +205,11 @@ class Engine:
                         if self._active is analysis:
                             self._active = None
                 self._finish_search(generation, fen)
+                with self._lock:
+                    # The setting was raised while this search was stopping.
+                    resume = self._limit_stop and generation == self._generation and not self._deep_enough()
+                if resume:
+                    self._wake.set()
         except Exception as exc:
             with self._lock:
                 self._failure = str(exc)
