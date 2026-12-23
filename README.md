@@ -6,7 +6,7 @@ A minimal local screen reader for Chess.com: **Share screen → automatic board 
 
 Double-click **Start Chess Lens.bat** the first time. It sets everything up, puts a **Chess Lens** shortcut on your desktop, and opens the page. After that, use the shortcut: it opens the page without a terminal window. If your default browser is not Chrome or Edge, open **http://127.0.0.1:8765** in one of them. Click **Share screen** and select the browser under **Window**, then switch to the Chess.com tab in that window. The suggested move is drawn as an arrow directly over that board. You can also select a game tab directly, or share an entire monitor for a two-monitor setup. **Switch screen** changes the source; **Stop** releases capture and ends the engine search.
 
-First setup needs Windows x64, Python 3.11+, and internet access. It downloads the dependencies, official Stockfish 19 universal x64 build, and Chess.com Neo reference pieces. The engine selects the appropriate CPU optimizations automatically. The launcher also installs the pinned engine release when upgrading an existing installation. After setup, all capture and analysis run locally. No video or screenshots are saved by the application.
+First setup needs Windows x64, Python 3.11+, and internet access. It downloads the dependencies, official Stockfish 19 universal x64 build, and Chess.com Neo reference pieces. The engine selects the appropriate CPU optimizations automatically. The launcher also installs the pinned engine release when upgrading an existing installation. Every start checks that the libraries, engine and piece images are in place, and opens the setup window to reinstall anything missing. Setup removes the parts of the libraries the app never uses; the testing tools below stay outside the app folder. After setup, all capture and analysis run locally. No video or screenshots are saved by the application.
 
 **Arrow on screen:** when you share a **Window**, a transparent arrow appears over the real chessboard. Clicks pass straight through it. It follows the window when you move, resize, or maximize it, on any monitor, and disappears while the window is minimized, something covers the move, or the position is being read. **Arrow on screen** in the main window turns it off and on. It needs a shared window: a single tab or an entire monitor cannot be located this way, so use the floating board for those.
 
@@ -39,8 +39,9 @@ Use Chess.com's **2D Neo pieces**, with the whole board and its coordinate label
 ## Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q
+py -3 -m venv "$env:TEMP\chess-lens-tests"
+& "$env:TEMP\chess-lens-tests\Scripts\python.exe" -m pip install -r requirements-dev.txt
+& "$env:TEMP\chess-lens-tests\Scripts\python.exe" -m pytest -q
 ```
 
 Tests cover both supplied screenshots and scaled copies, orientation, automatic turn detection, quick replies, takebacks, special moves, recovery after missed moves, cross-origin rejection, continuously deepening Stockfish results, stale-result rejection, and WebSocket updates without additional frames.
@@ -50,8 +51,9 @@ Tests cover both supplied screenshots and scaled copies, orientation, automatic 
 ## Development and sources
 
 ```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+py -3 -m venv --clear .venv
+.\.venv\Scripts\python.exe -m pip install --no-compile -r requirements.txt
+.\.venv\Scripts\python.exe scripts\trim.py .venv\.chess-lens-ready-2
 .\.venv\Scripts\python.exe setup_app.py
 .\.venv\Scripts\python.exe run.py
 ```

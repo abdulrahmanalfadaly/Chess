@@ -6,6 +6,7 @@ import zipfile
 
 import pytest
 import setup_app
+from scripts.trim import trim
 from engine_config import ENGINE_ASSET, ENGINE_BINARY, ENGINE_TAG
 
 
@@ -68,3 +69,18 @@ def test_bad_download_never_replaces_installed_engine(monkeypatch, tmp_path, fai
     assert old.read_bytes() == b'old release'
     assert not (tmp_path / 'outside.txt').exists()
     assert not list((tmp_path / 'engine').glob('stockfish-install-*'))
+
+
+def test_trim_removes_only_unused_library_files(tmp_path):
+    unused = ['cv2/opencv_videoio_ffmpeg4140_64.dll', 'cv2/data/haarcascade_eye.xml', 'numpy/linalg/tests/test_a.py',
+              'numpy/f2py/main.py', 'numpy/__init__.pyi', 'numpy/random/lib/npyrandom.lib', 'pip/main.py',
+              'pip-26.3.dist-info/METADATA']
+    used = ['cv2/cv2.pyd', 'cv2/data/__init__.py', 'numpy/linalg/linalg.py', 'numpy.libs/openblas.dll',
+            'chess/engine.py', 'fastapi/testclient.py']
+    for name in unused + used:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'12345')
+    assert trim(tmp_path) == 5 * len(unused)
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob('*') if p.is_file()) == sorted(used)
+    assert trim(tmp_path) == 0

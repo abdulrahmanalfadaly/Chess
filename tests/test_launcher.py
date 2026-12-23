@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+import asyncio
 import json
 import os
 import socket
@@ -12,8 +14,11 @@ import threading
 import time
 import urllib.request
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from websockets.exceptions import InvalidState
+from websockets.protocol import State
 from websockets.sync.client import connect
 import run
 import setup_app
@@ -90,6 +95,37 @@ def test_closing_the_last_page_stops_the_server_at_once(launch):
     assert server.poll() is None  # Another page is still open.
     second.close(1001)
     assert server.wait(4) == 0
+
+
+class LeavingPage:
+    """A connection whose page has said goodbye but is not gone yet, as uvicorn sees it."""
+    def __init__(self, connections, seconds=None):
+        self.conn = SimpleNamespace(state=State.CLOSING)
+        self.transport = SimpleNamespace(abort=lambda: setattr(self, 'aborted', True))
+        self.aborted = False
+        connections.add(self)
+        if seconds:
+            asyncio.get_running_loop().call_later(seconds, connections.discard, self)
+
+    def shutdown(self):
+        raise InvalidState('connection is closing')
+
+
+def test_stops_cleanly_while_a_page_is_still_leaving(monkeypatch):
+    servers = []
+    monkeypatch.setattr(uvicorn.Server, 'run', lambda self, sockets: servers.append(self))
+    run.serve(None)
+    server = servers[0]
+
+    async def stop():
+        async def done():
+            pass
+        server.servers, server.lifespan = [], SimpleNamespace(shutdown=done)
+        connections = server.server_state.connections
+        leaving, stuck = LeavingPage(connections, .1), LeavingPage(connections)
+        await asyncio.wait_for(server.shutdown(), 5)
+        assert not connections and not leaving.aborted and stuck.aborted
+    asyncio.run(stop())
 
 
 def test_refreshing_keeps_the_server(launch):
@@ -211,9 +247,63 @@ def test_shortcut_starts_without_a_terminal(tmp_path):
             "$l.TargetPath; $l.Arguments; $l.WorkingDirectory")
     target, arguments, folder = subprocess.run(['powershell', '-NoProfile', '-Command', read], check=True, timeout=30,
                                                capture_output=True, text=True).stdout.split('\n')[:3]
-    assert Path(target.strip()) == ROOT/'.venv'/'Scripts'/'pythonw.exe'
-    assert arguments.strip() == f'"{ROOT / "run.py"}"'
+    assert Path(target.strip()).name in ('pyw.exe', 'pythonw.exe') and Path(target.strip()).is_file()
+    assert arguments.strip().endswith(f'"{ROOT / "run.py"}"')
     assert Path(folder.strip()) == ROOT
+
+
+@pytest.fixture
+def installed(monkeypatch, tmp_path):
+    venv, engine = tmp_path/'.venv', tmp_path/'engine.exe'
+    for path in [venv/'Scripts'/'python.exe', venv/'Lib'/'site-packages'/'cv2'/'cv2.pyd', engine,
+                 *(tmp_path/'assets'/'pieces'/'neo'/f'{c}{p}.png' for c in 'wb' for p in 'pnbrqk')]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'x')
+    (venv/'ready').write_text('cv2')
+    for name, value in dict(ROOT=tmp_path, VENV=venv, READY=venv/'ready', BUNDLED_ENGINE=engine).items():
+        monkeypatch.setattr(run, name, value)
+    monkeypatch.delenv('STOCKFISH_PATH', raising=False)
+    monkeypatch.setattr(sys, 'argv', ['run.py'])
+    opened = []
+    monkeypatch.setattr(run.os, 'startfile', lambda path, arguments: opened.append((path, arguments)), raising=False)
+    return tmp_path, opened
+
+
+@pytest.mark.parametrize('lost,part', [
+    ('.venv/ready', 'libraries'), ('.venv/Scripts/python.exe', 'libraries'),
+    ('.venv/Lib/site-packages/cv2/cv2.pyd', 'libraries'), ('engine.exe', 'chess engine'),
+    ('assets/pieces/neo/bq.png', 'piece images')])
+def test_every_start_reinstalls_what_is_missing(installed, monkeypatch, lost, part):
+    folder, opened = installed
+    assert run.missing() is None
+    (folder/lost).unlink()
+    if lost.endswith('.pyd'):
+        (folder/lost).parent.rmdir()
+    assert run.missing() == part
+    run.launch()
+    assert opened == [(run.SETUP, 'wait')]
+    assert run.READY.exists() == (part != 'libraries')  # Setup rebuilds the libraries only when needed.
+    monkeypatch.setattr(sys, 'argv', ['run.py', '--installed'])
+    with pytest.raises(run.StartError, match=part):
+        run.launch()  # Setup did not help, so explain instead of repeating it.
+    assert len(opened) == 1
+
+
+@pytest.mark.parametrize('code', ['import chess_lens_missing_library', 'import types; types.no_such_name'])
+def test_a_damaged_library_is_reinstalled(installed, monkeypatch, code):
+    folder, opened = installed
+    (folder/'app.py').write_text(code)
+    monkeypatch.syspath_prepend(str(folder))
+    monkeypatch.delitem(sys.modules, 'app')
+    monkeypatch.setattr(sys, 'prefix', str(run.VENV))
+    monkeypatch.setattr(run, 'main', lambda: pytest.fail('started with a damaged library'))
+    run.launch()
+    assert len(opened) == 1 and not run.READY.exists()
+
+
+def test_setup_and_launcher_agree():
+    text = run.SETUP.read_text()
+    assert text.count(run.READY.name) == 2 and '--installed' in text and '"wait"' in text
 
 
 def test_setup_builds_a_valid_icon(monkeypatch, tmp_path):

@@ -1,18 +1,27 @@
-"""Start the loopback-only server, open the page, and stop once the page is closed."""
+"""Start the loopback-only server, open the page, and stop once the page is closed.
+
+This file starts with any Python 3.11+, so it can notice missing parts and have them installed.
+"""
 from pathlib import Path
 import contextlib
 import ctypes
 import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 import webbrowser
+from engine_config import BUNDLED_ENGINE
 
 ROOT = Path(__file__).resolve().parent
+VENV = ROOT / ".venv"
+# Written when the libraries are installed, listing them. The setup file uses the same name.
+READY = VENV / ".chess-lens-ready-2"
+SETUP = ROOT / "Start Chess Lens.bat"
 PORT = 8765
 # Uncompressed frames stay on this PC, where compressing them only adds delay.
 MAX_FRAME_BYTES = 40_000_000
@@ -82,7 +91,9 @@ def start(build):
 
 
 def serve(sock):
+    import asyncio
     import uvicorn
+    from websockets.protocol import State
     from app import app, presence
 
     class Server(uvicorn.Server):
@@ -95,17 +106,71 @@ def serve(sock):
         def stop(self):
             self.should_exit = True
 
+        async def shutdown(self, sockets=None):
+            # uvicorn fails if it says goodbye to a page that is in the middle of leaving.
+            def leaving():
+                return [page for page in self.server_state.connections
+                        if getattr(getattr(page, "conn", None), "state", None) in (State.CLOSING, State.CLOSED)]
+            deadline = time.monotonic() + 1
+            while leaving() and time.monotonic() < deadline:
+                await asyncio.sleep(.02)
+            for page in leaving():
+                page.transport.abort()
+                self.server_state.connections.discard(page)
+            await super().shutdown(sockets=sockets)
+
     config = uvicorn.Config(app, log_level="warning", ws_max_size=MAX_FRAME_BYTES,
                             ws_per_message_deflate=False, timeout_graceful_shutdown=3)
     Server(config).run(sockets=[sock])
 
 
+def missing():
+    """Name the first part that has to be installed, or return None."""
+    try:
+        libraries = READY.read_text(encoding="utf-8").split()
+    except OSError:
+        libraries = []
+    python = VENV / "Scripts" / "python.exe"
+    if not libraries or not python.is_file() or not all((VENV/"Lib"/"site-packages"/name).exists() for name in libraries):
+        return "libraries"
+    if not Path(os.environ.get("STOCKFISH_PATH") or BUNDLED_ENGINE).is_file():
+        return "chess engine"
+    pieces = ROOT / "assets" / "pieces" / "neo"
+    if not all((pieces / f"{color}{piece}.png").is_file() for color in "wb" for piece in "pnbrqk"):
+        return "piece images"
+    return None
+
+
+def install(part, reason=""):
+    """Open the setup window, which installs what is missing and then starts the app."""
+    if "--installed" in sys.argv:  # Setup just ran; repeating it would never end.
+        raise StartError(f"Chess Lens could not install its {part}. {reason}".strip())
+    if part == "libraries":
+        READY.unlink(missing_ok=True)
+    os.startfile(SETUP, arguments="wait")
+
+
+def launch():
+    part = missing()
+    if part:
+        install(part)
+    elif Path(sys.prefix).resolve() != VENV.resolve():
+        # Continue with the Python that has the libraries.
+        python = VENV / "Scripts" / ("pythonw.exe" if WINDOWLESS else "python.exe")
+        process = subprocess.Popen([python, ROOT / "run.py", *sys.argv[1:]])
+        if not WINDOWLESS:
+            sys.exit(process.wait())
+    else:
+        try:
+            import app, uvicorn  # noqa: F401
+        except Exception as exc:  # A damaged library can fail in any way.
+            install("libraries", f"{type(exc).__name__}: {exc}")
+        else:
+            main()
+
+
 def main():
     from build_id import build_id
-    from engine_service import engine_path
-    engine = engine_path()
-    if not engine or not engine.is_file() or len(list((ROOT/"assets"/"pieces"/"neo").glob("*.png"))) != 12:
-        raise StartError("Setup is not finished. Open Start Chess Lens.bat in the Chess Lens folder.")
     sock = start(build_id())
     if sock is None:
         open_page()
@@ -128,12 +193,9 @@ def report(message):
 if __name__ == "__main__":
     os.chdir(ROOT)
     try:
-        main()
+        launch()
     except StartError as exc:
         report(str(exc))
-        sys.exit(1)
-    except ImportError as exc:
-        report(f"Setup is not finished ({exc}). Open Start Chess Lens.bat in the Chess Lens folder.")
         sys.exit(1)
     except Exception as exc:
         import traceback
