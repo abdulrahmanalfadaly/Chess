@@ -1,5 +1,5 @@
-import {FloatingBoard} from './floating-board.js?v=6';
-import {ScreenFrames} from './screen-frames.js?v=6';
+import {FloatingBoard} from './floating-board.js?v=7';
+import {ScreenFrames} from './screen-frames.js?v=7';
 
 const $ = id => document.getElementById(id);
 let stream=null, frames=null, socket=null, timer=null, watchdog=null, active=false;
@@ -7,6 +7,7 @@ let positionId=null, ready=false, lastAnalysis=null, orientation='white', render
 let choosing=false;
 let captureJob=null, pendingFrame=null, captureEpoch=0, sourcePaused=false;
 let recovering=null, retryTimer=null;
+let arrowOn=true;
 const names={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
 
 function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
@@ -73,6 +74,16 @@ function showFrame(data){
   status('Live',true);message('');
   if(lastAnalysis?.position_id===positionId)showAnalysis(lastAnalysis);
   else $('thinking').textContent='Finding a move…';
+}
+// Only a shared window can be located on the desktop. Tabs and monitors have no
+// window handle, and an arrow drawn on a shared monitor would hide the pieces.
+function canDrawOnScreen(source){return /^window:\d+:\d+$/.test(source?.getVideoTracks()[0]?.label||'');}
+function syncArrow(ws=socket){
+  $('arrow-toggle').setAttribute('aria-pressed',String(arrowOn));
+  $('arrow-toggle').querySelector('.toggle-state').textContent=arrowOn?'On':'Off';
+  $('arrow-note').hidden=!stream||!arrowOn||canDrawOnScreen(stream);
+  if(stream&&ws?.readyState===WebSocket.OPEN)
+    ws.send(JSON.stringify({type:'source',label:stream.getVideoTracks()[0].label,arrow:arrowOn}));
 }
 function schedule(delay=35){clearTimeout(timer);if(active)timer=setTimeout(()=>{timer=null;captureFrame();},delay);}
 function invalidateCapture(text,pauseAnalysis=true){
@@ -147,6 +158,7 @@ async function connect(){
     ws.onclose=()=>{clearTimeout(timeout);reject(new Error('Connection closed while connecting.'));};
   });
   if(ws!==socket){ws.close();return;}
+  syncArrow(ws);
   ws.onclose=()=>{if(ws===socket&&active){socket=null;recoverConnection();}};
 }
 async function recoverConnection(){
@@ -195,7 +207,7 @@ async function share(){
     // await or tab switch can consume it. Monitor sharing keeps the manual
     // floating-board setting for two-monitor use.
     const surface=next.getVideoTracks()[0].getSettings().displaySurface;
-    if(surface==='window'||surface==='browser')floatingBoard.open();
+    if(surface==='browser'||(surface==='window'&&!(arrowOn&&canDrawOnScreen(next))))floatingBoard.open();
     stop();const token=generation;stream=next;
     frames=new ScreenFrames(next,()=>{if(active&&stream===next)captureFrame();});
     const track=next.getVideoTracks()[0];
@@ -219,12 +231,14 @@ function stop(){
   captureJob=null;pendingFrame=null;sourcePaused=false;recovering=null;
   const ws=socket;socket=null;ws?.close();
   const old=stream;stream=null;old?.getTracks().forEach(track=>track.stop());
-  frames?.close();frames=null;
+  frames?.close();frames=null;syncArrow();
   rendered='';clearPosition('Share the screen with your chessboard.');
   $('empty-board').hidden=false;$('share').textContent='Share screen';$('stop').disabled=true;
   $('turn').textContent='Waiting for a board';$('turn').className='turn';status('Ready');message('The board and side to move are detected automatically.');
 }
-$('share').onclick=share;$('stop').onclick=stop;window.addEventListener('pagehide',stop);
+$('share').onclick=share;$('stop').onclick=stop;
+$('arrow-toggle').onclick=()=>{arrowOn=!arrowOn;syncArrow();};
+window.addEventListener('pagehide',stop);
 window.addEventListener('focus',resumeSource);
 window.addEventListener('pageshow',()=>{if(active)resumeSource();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeSource();else if(active)captureFrame();});

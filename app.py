@@ -2,6 +2,7 @@ from pathlib import Path
 import asyncio
 import contextlib
 import json
+import threading
 import time
 from urllib.parse import urlparse
 import cv2
@@ -14,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from vision import Recognizer, detect_board, grid_score, is_floating_board, split_cells, placement, detect_orientation, highlighted_move
 from tracking import PositionTracker
 from engine_service import Engine, engine_path
+from screen_arrow import ScreenArrow, window_handle
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(docs_url=None, redoc_url=None)
@@ -44,6 +46,30 @@ class Session:
         self.dimensions = None
         self.last_scan = 0
         self.ready = False
+        self.arrow = ScreenArrow()
+        self.window = None
+        self._arrow_lock = threading.Lock()
+
+    def set_source(self, label, enabled):
+        """Choose the shared window to draw on; other kinds of source have none."""
+        self.window = window_handle(label) if enabled else None
+        self.sync_arrow()
+
+    def sync_arrow(self):
+        # Capture and analysis run on different threads. Re-reading the state under
+        # the lock means the last caller always leaves the current move on screen.
+        with self._arrow_lock:
+            snapshot = self.engine.snapshot()
+            lines = snapshot.get("lines") if snapshot else None
+            if self.window and self.ready and self.rect and lines:
+                self.arrow.show(self.window, self.dimensions, self.rect,
+                                lines[0]["from"], lines[0]["to"], self.orientation)
+            else:
+                self.arrow.hide()
+
+    def close(self):
+        self.arrow.close()
+        self.engine.close()
 
     def _waiting(self, status, message, **extra):
         self.ready = False
@@ -123,6 +149,7 @@ async def capture(websocket: WebSocket):
         while True:
             snapshot = session.engine.snapshot()
             if snapshot and session.ready and snapshot["sequence"] != last_sequence:
+                session.sync_arrow()
                 await send(snapshot)
                 last_sequence = snapshot["sequence"]
             await asyncio.sleep(.04)
@@ -141,14 +168,19 @@ async def capture(websocket: WebSocket):
                     continue
                 if isinstance(control, dict) and control.get("type") == "pause":
                     result = await run_in_threadpool(session.pause)
+                    session.sync_arrow()
                     await send({"type": "paused", **result})
+                elif isinstance(control, dict) and control.get("type") == "source":
+                    session.set_source(control.get("label"), control.get("arrow") is True)
             if event.get("bytes"):
                 try:
                     result = await run_in_threadpool(session.frame, event["bytes"])
+                    session.sync_arrow()
                     await send({"type": "frame", **result})
                 except (ValueError, RuntimeError, cv2.error) as exc:
                     session.ready = False
                     session.engine.set_position(None)
+                    session.sync_arrow()
                     await send({"type": "error", "message": str(exc)})
     except WebSocketDisconnect:
         pass
@@ -163,4 +195,4 @@ async def capture(websocket: WebSocket):
             with contextlib.suppress(asyncio.CancelledError, RuntimeError, WebSocketDisconnect):
                 await publisher
         if session:
-            await run_in_threadpool(session.engine.close)
+            await run_in_threadpool(session.close)
