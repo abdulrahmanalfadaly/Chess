@@ -1,6 +1,6 @@
-import {FloatingBoard} from './floating-board.js?v=9';
-import {ScreenFrames} from './screen-frames.js?v=9';
-import {setWorkerTimeout,clearWorkerTimeout} from './worker-timer.js?v=9';
+import {FloatingBoard} from './floating-board.js?v=10';
+import {ScreenFrames} from './screen-frames.js?v=10';
+import {setWorkerTimeout,clearWorkerTimeout} from './worker-timer.js?v=10';
 
 const $ = id => document.getElementById(id);
 let stream=null, frames=null, socket=null, timer=null, watchdog=null, active=false;
@@ -293,4 +293,20 @@ window.addEventListener('pageshow',()=>{if(active)resumeSource();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeSource();else if(active)captureFrame();});
 const floatingBoard=new FloatingBoard(document.querySelector('.board-wrap'), $('floating-toggle'), $('floating-error'));
 drawBoard('8/8/8/8/8/8/8/8');
-fetch('/api/health').then(r=>r.json()).then(data=>{if(!data.engine||!data.pieces)message('Setup is incomplete. Run Start Chess Lens.bat.',true);}).catch(()=>message('Start the local server with Start Chess Lens.bat.',true));
+// The server stops when the last page closes, so each page keeps this open.
+let build=null, missed=0;
+function stayConnected(){
+  const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/presence`);
+  ws.onmessage=event=>{
+    const current=JSON.parse(event.data).build;
+    if(build&&current!==build){location.reload();return;} // A newer Chess Lens took over.
+    if(missed>=3&&!active)message('The board and side to move are detected automatically.');
+    build=current;missed=0;
+  };
+  ws.onclose=()=>{
+    if(++missed===3&&!active)message('Chess Lens has stopped. Open it again to continue.',true);
+    setWorkerTimeout(stayConnected,1000);
+  };
+}
+stayConnected();
+fetch('/api/health').then(r=>r.json()).then(data=>{if(!data.engine||!data.pieces)message('Setup is incomplete. Run Start Chess Lens.bat.',true);}).catch(()=>message('Chess Lens is not running. Open it again to continue.',true));

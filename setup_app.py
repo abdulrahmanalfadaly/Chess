@@ -3,6 +3,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import struct
 import tempfile
 import urllib.request
 import zipfile
@@ -59,7 +60,13 @@ def main():
     print("Preparing Chess.com Neo piece references...", flush=True)
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(get_piece, [c + p for c in "wb" for p in "pnbrqk"]))
-    print("Ready. Run Start Chess Lens.bat", flush=True)
+    icon = ROOT / "assets" / "pieces" / "chess-lens.ico"
+    image = (icon.parent / "neo" / "wn.png").read_bytes()
+    if not icon.exists() and image.startswith(b"\x89PNG") and len(image) > 24:
+        # An icon file can hold a PNG as is: a header, one directory entry, then the image.
+        width, height = struct.unpack(">II", image[16:24])
+        icon.write_bytes(struct.pack("<3H4B2H2I", 0, 1, 1, width % 256, height % 256, 0, 0, 1, 32, len(image), 22) + image)
+    print("Ready.", flush=True)
 
 
 if __name__ == "__main__":

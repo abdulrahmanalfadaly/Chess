@@ -8,13 +8,14 @@ import time
 from urllib.parse import urlparse
 import cv2
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.concurrency import run_in_threadpool
 from vision import Recognizer, detect_board, grid_score, is_floating_board, split_cells, placement, detect_orientation, highlighted_move
 from tracking import PositionTracker
+from build_id import build_id
 from engine_config import DEPTH_LEVELS
 from engine_service import Engine, engine_path
 from screen_arrow import ScreenArrow, window_handle
@@ -24,22 +25,112 @@ ROOT = Path(__file__).resolve().parent
 # the x, y, width, and height of the included part, padding, and its BGRX pixels.
 RAW_MAGIC = b"CLF1"
 RAW_HEADER = struct.Struct("<4s7I")
+BUILD = build_id()
 app = FastAPI(docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 app.mount("/static", StaticFiles(directory=ROOT/"static"), name="static")
 app.mount("/pieces", StaticFiles(directory=ROOT/"assets"/"pieces", check_dir=False), name="pieces")
 
 
+class Presence:
+    """Knows whether any Chess Lens page is open, so the server can stop with the last one."""
+    RETURN_SECONDS = 5  # How long to wait for a page that is refreshing or reconnecting.
+    FIRST_PAGE_SECONDS = 120
+
+    def __init__(self):
+        self.pages = 0
+        self.stop = None
+        self.requested = float("-inf")
+        self._timer = None
+
+    def watch(self, stop):
+        """Call from the server's event loop. Without this, the server runs until interrupted."""
+        self.stop = stop
+        if not self.pages:
+            self._wait(self.FIRST_PAGE_SECONDS)
+
+    def _wait(self, seconds):
+        self._cancel()
+        if self.stop:
+            self._timer = asyncio.get_running_loop().call_later(seconds, self.stop)
+
+    def _cancel(self):
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
+
+    def opened(self):
+        self.pages += 1
+        self.requested = float("-inf")
+        self._cancel()
+
+    def closed(self, code):
+        """Stop at once when the last page is closed, but not when it will be back.
+
+        A refresh loads the new page before the old one lets go. A connection that
+        merely dropped, such as after sleep, does not end with a leaving code.
+        """
+        self.pages -= 1
+        if self.pages:
+            return
+        refreshing = time.monotonic()-self.requested < self.RETURN_SECONDS
+        if code in (1000, 1001) and not refreshing:
+            self._cancel()
+            if self.stop:
+                self.stop()
+        else:
+            self._wait(self.RETURN_SECONDS)
+
+
+presence = Presence()
+
+
+def from_this_app(websocket):
+    origin = urlparse(websocket.headers.get("origin", ""))
+    return (origin.scheme in ("http", "https") and origin.netloc == websocket.headers.get("host")
+            and origin.hostname in ("localhost", "127.0.0.1", "testserver"))
+
+
 @app.get("/")
 def index():
+    presence.requested = time.monotonic()
     return FileResponse(ROOT/"static"/"index.html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/health")
 def health():
     path = engine_path()
-    return {"app": "chess-lens", "version": 2, "engine": bool(path and path.is_file()),
+    return {"app": "chess-lens", "version": 2, "build": BUILD, "engine": bool(path and path.is_file()),
             "pieces": len(list((ROOT/"assets"/"pieces"/"neo").glob("*.png"))) == 12}
+
+
+@app.post("/api/shutdown")
+async def shutdown(x_chess_lens: str | None = Header(None)):
+    # Other websites cannot send this header, so only the launcher can ask.
+    if x_chess_lens is None or not presence.stop:
+        raise HTTPException(403)
+    asyncio.get_running_loop().call_later(.1, presence.stop)
+    return {"stopping": True}
+
+
+@app.websocket("/presence")
+async def page_open(websocket: WebSocket):
+    if not from_this_app(websocket):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    presence.opened()
+    code = None
+    try:
+        await websocket.send_json({"build": BUILD})
+        while code is None:
+            event = await websocket.receive()
+            if event["type"] == "websocket.disconnect":
+                code = event.get("code") or 1006
+    except WebSocketDisconnect as exc:
+        code = exc.code
+    finally:
+        presence.closed(code)
 
 
 class Session:
@@ -171,8 +262,7 @@ class Session:
 
 @app.websocket("/ws")
 async def capture(websocket: WebSocket):
-    origin = urlparse(websocket.headers.get("origin", ""))
-    if origin.scheme not in ("http", "https") or origin.netloc != websocket.headers.get("host") or origin.hostname not in ("localhost", "127.0.0.1", "testserver"):
+    if not from_this_app(websocket):
         await websocket.close(code=1008)
         return
     await websocket.accept()

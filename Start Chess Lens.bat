@@ -12,8 +12,13 @@ if not exist ".venv\.chess-lens-ready" (
 ".venv\Scripts\python.exe" setup_app.py
 if errorlevel 1 goto :failed
 echo ready>".venv\.chess-lens-ready"
-".venv\Scripts\python.exe" run.py
-if errorlevel 1 goto :failed
+rem Offer the desktop shortcut once; deleting it later is respected.
+if not exist ".venv\.chess-lens-shortcut" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\create_shortcut.ps1"
+    if not errorlevel 1 echo created>".venv\.chess-lens-shortcut"
+)
+rem pythonw has no terminal. The app stops by itself after its page is closed.
+start "" ".venv\Scripts\pythonw.exe" "%~dp0run.py"
 exit /b 0
 :failed
 echo.
