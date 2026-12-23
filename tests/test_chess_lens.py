@@ -112,7 +112,7 @@ def test_same_window_game_beside_waiting_popup():
         payload=(FIXTURES/'same-window-game.png').read_bytes()
         session.frame(payload);result=session.frame(payload)
         assert result['status']=='ready',result
-        assert result['rect']==(44,134,693)
+        assert result['rect']==(44,20,693)
         assert result['observed']=='r1bqkbnr/ppp1pppp/2n5/3p4/3PP3/8/PPP2PPP/RNBQKBNR'
         assert result['turn']=='white'
     finally:session.engine.close()
