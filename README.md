@@ -6,7 +6,7 @@ A minimal local screen reader for Chess.com: **Share screen → automatic board 
 
 Double-click **Start Chess Lens.bat** the first time. It sets everything up, puts a **Chess Lens** shortcut on your desktop, and opens the page. After that, use the shortcut: it opens the page without a terminal window. If your default browser is not Chrome or Edge, open **http://127.0.0.1:8765** in one of them. Click **Share screen** and select the browser under **Window**, then switch to the Chess.com tab in that window. The suggested move is drawn as an arrow directly over that board. You can also select a game tab directly, or share an entire monitor for a two-monitor setup. **Switch screen** changes the source; **Stop** releases capture and ends the engine search.
 
-First setup needs Windows x64, Python 3.11+, and internet access. It downloads the dependencies, official Stockfish 19 universal x64 build, and Chess.com Neo reference pieces. The engine selects the appropriate CPU optimizations automatically. The launcher also installs the pinned engine release when upgrading an existing installation. Every start checks that the libraries, engine and piece images are in place, and opens the setup window to reinstall anything missing. Setup removes the parts of the libraries the app never uses; the testing tools below stay outside the app folder. After setup, all capture and analysis run locally. No video or screenshots are saved by the application.
+First setup needs Windows x64, Python 3.11+, and internet access. It downloads the dependencies, official Stockfish 19 universal x64 build, and Chess.com Neo reference pieces. The engine selects the appropriate CPU optimizations automatically. The launcher also installs the pinned engine release when upgrading an existing installation. Every start checks that the libraries, engine and piece images are in place, and opens the setup window to reinstall anything missing. Setup removes the parts of the libraries the app never uses. After setup, all capture and analysis run locally. No video or screenshots are saved by the application.
 
 **Arrow on screen:** when you share a **Window**, a transparent arrow appears over the real chessboard. Clicks pass straight through it. It follows the window when you move, resize, or maximize it, on any monitor, and disappears while the window is minimized, something covers the move, or the position is being read. **Arrow on screen** in the main window turns it off and on. It needs a shared window: a single tab or an entire monitor cannot be located this way, so use the floating board for those.
 
@@ -30,23 +30,11 @@ Choose **Window** to follow whichever tab is visible in that browser window. Cho
 
 Use Chess Lens for analysis boards, finished games, and positions you set up yourself. Engine help during live or rated play breaks Chess.com's fair-play rules.
 
-Use Chess.com's **2D Neo pieces**, with the whole board and its coordinate labels visible. The provided user screenshots are covered by regression tests. Overlays, dragged pieces, animations, unsupported piece designs, or hidden board edges can interrupt recognition; the app waits automatically for a readable frame.
+Use Chess.com's **2D Neo pieces**, with the whole board and its coordinate labels visible. Overlays, dragged pieces, animations, unsupported piece designs, or hidden board edges can interrupt recognition; the app waits automatically for a readable frame.
 
 **When the turn has no visual evidence:** a static midgame piece layout alone may be legal for either side. If both the last-move highlights and prior move history are unavailable, the app waits for the next visible move instead of guessing White. Starting positions and positions where only one side can legally move can be resolved immediately.
 
 **History limitations:** starting from the beginning preserves castling rights, en passant, and move counts. Joining midgame cannot reveal whether an unmoved-looking king/rook has moved before, so unverified castling rights are disabled. A highlighted double pawn move restores its en passant square. Reacquiring after skipped history resets unverified move counts. This is a screen-based analyzer, not direct access to Chess.com's game state.
-
-## Verification
-
-```powershell
-py -3 -m venv "$env:TEMP\chess-lens-tests"
-& "$env:TEMP\chess-lens-tests\Scripts\python.exe" -m pip install -r requirements-dev.txt
-& "$env:TEMP\chess-lens-tests\Scripts\python.exe" -m pytest -q
-```
-
-Tests cover both supplied screenshots and scaled copies, orientation, automatic turn detection, quick replies, takebacks, special moves, recovery after missed moves, cross-origin rejection, continuously deepening Stockfish results, stale-result rejection, and WebSocket updates without additional frames.
-
-`tests/browser_harness.py` serves the unchanged app plus test screenshots on a separate test server. Browser verification feeds those screenshots through a real canvas MediaStream to exercise Share screen, video capture, raw frame transmission, recognition, and result rendering. This verifies the capture pipeline without automating the user's OS permission chooser.
 
 ## Development and sources
 

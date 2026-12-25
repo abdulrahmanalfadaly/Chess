@@ -5,4 +5,7 @@ assets/pieces/
 engine/
 test-results/
 *.log
-
+# Testing files stay on this PC; the app does not need them.
+tests/
+requirements-dev.txt
+scripts/benchmark_engine.py
