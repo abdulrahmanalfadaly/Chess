@@ -1,6 +1,6 @@
-import {FloatingBoard} from './floating-board.js?v=10';
-import {ScreenFrames} from './screen-frames.js?v=10';
-import {setWorkerTimeout,clearWorkerTimeout} from './worker-timer.js?v=10';
+import {FloatingBoard} from './floating-board.js?v=13';
+import {ScreenFrames} from './screen-frames.js?v=13';
+import {setWorkerTimeout,clearWorkerTimeout} from './worker-timer.js?v=13';
 
 const $ = id => document.getElementById(id);
 let stream=null, frames=null, socket=null, timer=null, watchdog=null, active=false;
@@ -9,6 +9,8 @@ let choosing=false;
 let captureJob=null, pendingFrame=null, captureEpoch=0, sourcePaused=false;
 let recovering=null, retryTimer=null;
 let arrowOn=true;
+let autoOn=false, autoProblem=null; // Auto-play always starts off, so opening the app never clicks anything.
+const autoModes=[...document.querySelectorAll('#auto-mode input')], autoDepths=Object.fromEntries(autoModes.map(input=>[input.value,$(`${input.value}-depth`)]));
 const depthInputs=[...document.querySelectorAll('#depth-level input')];
 // region: the part of the frame holding the board. fresh: a frame arrived that has
 // not been read yet. sent: the last pixels the server read, while still current.
@@ -93,6 +95,23 @@ function syncArrow(ws=socket){
 function schedule(delay){clearWorkerTimeout(timer);timer=active?setWorkerTimeout(()=>{timer=null;captureFrame();},delay):null;}
 function syncDepth(ws=socket){
   if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'depth',level:depthInputs.find(input=>input.checked).value}));
+}
+const autoProblems={
+  covered:'Uncover the chessboard so auto-play can reach it.',
+  blocked:'Windows did not allow the click.',
+  stuck:'The move is not going through. Is the game running?',
+};
+function showAuto(){
+  $('auto-toggle').setAttribute('aria-pressed',String(autoOn));
+  $('auto-toggle').querySelector('.toggle-state').textContent=autoOn?'On':'Off';
+  $('auto-options').hidden=!autoOn;
+  const note=!autoOn?'':stream&&!canDrawOnScreen(stream)?'Share a window to use auto-play.':autoProblems[autoProblem]||'';
+  $('auto-note').textContent=note;$('auto-note').hidden=!note;
+}
+function syncAuto(ws=socket){
+  showAuto();
+  const mode=autoModes.find(input=>input.checked).value,depth=Number(autoDepths[mode].value);
+  if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'auto',mode:autoOn?mode:null,depth}));
 }
 function boardRegion(rect,{width,height}){
   if(!rect||!width)return null;
@@ -192,6 +211,7 @@ async function connect(){
       }
       schedule(100);
     }else if(data.type==='analysis'&&!sourcePaused)showAnalysis(data);
+    else if(data.type==='auto'){autoProblem=data.problem;showAuto();}
   };
   await new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>{ws.close();reject(new Error('The local server did not respond.'));},5000);
@@ -200,7 +220,7 @@ async function connect(){
     ws.onclose=()=>{clearTimeout(timeout);reject(new Error('Connection closed while connecting.'));};
   });
   if(ws!==socket){ws.close();return;}
-  syncArrow(ws);syncDepth(ws);
+  autoProblem=null;syncArrow(ws);syncDepth(ws);syncAuto(ws);
   ws.onclose=()=>{if(ws===socket&&active){socket=null;recoverConnection();}};
 }
 async function recoverConnection(){
@@ -275,7 +295,7 @@ function stop(){
   captureJob=null;pendingFrame=null;sourcePaused=false;recovering=null;
   const ws=socket;socket=null;ws?.close();
   const old=stream;stream=null;old?.getTracks().forEach(track=>track.stop());
-  frames?.close();frames=null;syncArrow();
+  frames?.close();frames=null;syncArrow();autoProblem=null;showAuto();
   rendered='';clearPosition('Share the screen with your chessboard.');
   $('empty-board').hidden=false;$('share').textContent='Share screen';$('stop').disabled=true;
   $('turn').textContent='Waiting for a board';$('turn').className='turn';status('Ready');message('The board and side to move are detected automatically.');
@@ -287,6 +307,18 @@ for(const input of depthInputs){
   input.onchange=()=>{localStorage.setItem('depth',input.value);syncDepth();};
 }
 if(!depthInputs.some(input=>input.checked))depthInputs.at(-1).checked=true;
+$('auto-toggle').onclick=()=>{autoOn=!autoOn;syncAuto();};
+for(const input of autoModes){
+  if(input.value===localStorage.getItem('auto-mode'))input.checked=true;
+  input.onchange=()=>{localStorage.setItem('auto-mode',input.value);syncAuto();};
+}
+for(const [mode,input] of Object.entries(autoDepths)){
+  input.value=localStorage.getItem(`auto-${mode}-depth`)||input.value;
+  input.onchange=()=>{
+    input.value=Math.min(60,Math.max(1,Math.round(Number(input.value))||Number(input.defaultValue)));
+    localStorage.setItem(`auto-${mode}-depth`,input.value);syncAuto();
+  };
+}
 window.addEventListener('pagehide',stop);
 window.addEventListener('focus',resumeSource);
 window.addEventListener('pageshow',()=>{if(active)resumeSource();});

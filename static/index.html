@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#171b16"><title>Chess Lens</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='56'%3E♞%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=10"><script type="module" src="/static/app.js?v=10"></script>
+  <link rel="stylesheet" href="/static/style.css?v=13"><script type="module" src="/static/app.js?v=13"></script>
 </head>
 <body>
   <main>
@@ -22,13 +22,28 @@
         <p id="arrow-note" role="status" hidden>Share a window to see the arrow on your screen.</p>
         <button id="floating-toggle" type="button" aria-pressed="false" aria-label="Floating board"><span>Floating board</span><span class="toggle-state" aria-hidden="true">Off</span></button>
         <p id="floating-error" role="status" hidden></p>
-        <fieldset id="depth-level">
+        <fieldset id="depth-level" class="levels">
           <legend>Search depth</legend>
           <label title="Stops at depth 12"><input type="radio" name="depth" value="low"><span>Low</span></label>
           <label title="Stops at depth 18"><input type="radio" name="depth" value="medium"><span>Medium</span></label>
           <label title="Stops at depth 24"><input type="radio" name="depth" value="high"><span>High</span></label>
           <label title="Keeps searching"><input type="radio" name="depth" value="max" checked><span>Max</span></label>
         </fieldset>
+        <button id="auto-toggle" type="button" aria-pressed="false" aria-label="Auto-play"><span>Auto-play</span><span class="toggle-state" aria-hidden="true">Off</span></button>
+        <p id="auto-note" role="status" hidden></p>
+        <div id="auto-options" hidden>
+          <fieldset id="auto-mode" class="levels">
+            <legend>Move when</legend>
+            <label title="Plays at the Fast depth; 1 is the engine's first move"><input type="radio" name="auto" value="fast"><span>Fast</span></label>
+            <label title="Plays at the Balanced depth"><input type="radio" name="auto" value="balanced" checked><span>Balanced</span></label>
+            <label title="Plays at the Max depth"><input type="radio" name="auto" value="max"><span>Max</span></label>
+          </fieldset>
+          <div class="auto-depths">
+            <label>Depth <input id="fast-depth" type="number" min="1" max="60" value="1" aria-label="Fast depth"></label>
+            <label>Depth <input id="balanced-depth" type="number" min="1" max="60" value="14" aria-label="Balanced depth"></label>
+            <label>Depth <input id="max-depth" type="number" min="1" max="60" value="22" aria-label="Max depth"></label>
+          </div>
+        </div>
       </div>
       <div class="status"><span id="status-dot"></span><span id="status">Ready</span></div>
       <div class="move-panel">

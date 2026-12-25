@@ -19,6 +19,7 @@ from build_id import build_id
 from engine_config import DEPTH_LEVELS
 from engine_service import Engine, engine_path
 from screen_arrow import ScreenArrow, window_handle
+from auto_play import MAX_DEPTH, MODES, AutoPlay
 
 ROOT = Path(__file__).resolve().parent
 # Uncompressed frame from static/screen-frames.js: magic, frame width and height, then
@@ -145,20 +146,45 @@ class Session:
         self.uncertain_since = None
         self.ready = False
         self.arrow = ScreenArrow()
-        self.window = None
+        self.window = None  # Where to draw the arrow; None while that is off.
+        self.source = None
+        self.depth = None
+        self.auto = AutoPlay(self.play)
         self._arrow_lock = threading.Lock()
         self.engine = Engine(self._engine_updated)
 
     def _engine_updated(self):
-        # Runs on the engine thread: the arrow never waits for the network or the page.
+        # Runs on the engine thread: moves never wait for the network or the page.
+        self.play()
         self.sync_arrow()
         if self.notify:
             self.notify()
 
     def set_source(self, label, enabled):
         """Choose the shared window to draw on; other kinds of source have none."""
-        self.window = window_handle(label) if enabled else None
+        self.source = window_handle(label)
+        self.window = self.source if enabled else None
         self.sync_arrow()
+        self.play()
+
+    def set_depth(self, limit):
+        self.depth = limit
+        # Auto-play has its own depth, and thinking on during the opponent's turn
+        # fills the engine's memory, so the next move gets there sooner.
+        self.engine.set_depth(None if self.auto.mode else limit)
+
+    def set_auto(self, mode, depth):
+        self.auto.configure(mode, depth)
+        self.set_depth(self.depth)
+        self.play()
+
+    def play(self):
+        """Click the current move if auto-play is on and it is ready. Safe from any thread."""
+        problem = self.auto.problem
+        if self.auto.mode and self.ready:
+            self.auto.consider(self.source, self.dimensions, self.rect, self.orientation, self.engine.snapshot())
+        if self.auto.problem != problem and self.notify:
+            self.notify()
 
     def sync_arrow(self):
         # Capture and analysis run on different threads. Re-reading the state under
@@ -173,6 +199,7 @@ class Session:
                 self.arrow.hide()
 
     def close(self):
+        self.auto.close()
         self.arrow.close()
         self.engine.close()
 
@@ -254,6 +281,7 @@ class Session:
         board = self.tracker.board
         position_id = self.engine.set_position(board)
         self.ready = True
+        self.play()  # The engine may have answered before this position was marked ready.
         return {**base, "status": "ready", "message": message, "rect": self.rect,
                 "fen": board.fen(), "turn": "white" if board.turn else "black",
                 "turn_source": self.tracker.turn_source, "position_id": position_id,
@@ -281,7 +309,7 @@ async def capture(websocket: WebSocket):
             await websocket.send_json(data)
 
     async def publish_analysis():
-        last_sequence = -1
+        last_sequence, last_problem = -1, None
         while True:
             await updated.wait()
             updated.clear()
@@ -289,6 +317,10 @@ async def capture(websocket: WebSocket):
             if snapshot and session.ready and snapshot["sequence"] != last_sequence:
                 await send(snapshot)
                 last_sequence = snapshot["sequence"]
+            problem = session.auto.problem
+            if problem != last_problem:
+                await send({"type": "auto", "problem": problem})
+                last_problem = problem
             # The first lines arrive in a burst; the page only needs the newest.
             await asyncio.sleep(.02)
 
@@ -313,7 +345,12 @@ async def capture(websocket: WebSocket):
                 elif isinstance(control, dict) and control.get("type") == "depth":
                     level = control.get("level")
                     if isinstance(level, str) and level in DEPTH_LEVELS:
-                        session.engine.set_depth(DEPTH_LEVELS[level])
+                        session.set_depth(DEPTH_LEVELS[level])
+                elif isinstance(control, dict) and control.get("type") == "auto":
+                    mode, depth = control.get("mode"), control.get("depth")
+                    if mode is None or (mode in MODES and type(depth) is int and 1 <= depth <= MAX_DEPTH):
+                        session.set_auto(mode, depth)
+                        updated.set()
             if event.get("bytes"):
                 try:
                     result = await run_in_threadpool(session.frame, event["bytes"])
