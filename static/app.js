@@ -1,6 +1,6 @@
-import {FloatingBoard} from './floating-board.js?v=13';
-import {ScreenFrames} from './screen-frames.js?v=13';
-import {setWorkerTimeout,clearWorkerTimeout} from './worker-timer.js?v=13';
+import {FloatingBoard} from './floating-board.js?v=14';
+import {ScreenFrames} from './screen-frames.js?v=14';
+import {setWorkerTimeout,clearWorkerTimeout} from './worker-timer.js?v=14';
 
 const $ = id => document.getElementById(id);
 let stream=null, frames=null, socket=null, timer=null, watchdog=null, active=false;
@@ -9,6 +9,7 @@ let choosing=false;
 let captureJob=null, pendingFrame=null, captureEpoch=0, sourcePaused=false;
 let recovering=null, retryTimer=null;
 let arrowOn=true;
+let delayOn=localStorage.getItem('auto-delay-on')==='1';
 let autoOn=false, autoProblem=null; // Auto-play always starts off, so opening the app never clicks anything.
 const autoModes=[...document.querySelectorAll('#auto-mode input')], autoDepths=Object.fromEntries(autoModes.map(input=>[input.value,$(`${input.value}-depth`)]));
 const depthInputs=[...document.querySelectorAll('#depth-level input')];
@@ -105,13 +106,16 @@ function showAuto(){
   $('auto-toggle').setAttribute('aria-pressed',String(autoOn));
   $('auto-toggle').querySelector('.toggle-state').textContent=autoOn?'On':'Off';
   $('auto-options').hidden=!autoOn;
+  $('delay-toggle').setAttribute('aria-pressed',String(delayOn));
+  $('delay-toggle').querySelector('.toggle-state').textContent=delayOn?'On':'Off';
+  $('delay-option').hidden=!delayOn;
   const note=!autoOn?'':stream&&!canDrawOnScreen(stream)?'Share a window to use auto-play.':autoProblems[autoProblem]||'';
   $('auto-note').textContent=note;$('auto-note').hidden=!note;
 }
 function syncAuto(ws=socket){
   showAuto();
   const mode=autoModes.find(input=>input.checked).value,depth=Number(autoDepths[mode].value);
-  if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'auto',mode:autoOn?mode:null,depth}));
+  if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'auto',mode:autoOn?mode:null,depth,delay:delayOn?Number($('delay').value):0}));
 }
 function boardRegion(rect,{width,height}){
   if(!rect||!width)return null;
@@ -308,6 +312,13 @@ for(const input of depthInputs){
 }
 if(!depthInputs.some(input=>input.checked))depthInputs.at(-1).checked=true;
 $('auto-toggle').onclick=()=>{autoOn=!autoOn;syncAuto();};
+$('delay-toggle').onclick=()=>{delayOn=!delayOn;localStorage.setItem('auto-delay-on',delayOn?'1':'0');syncAuto();};
+$('delay').value=localStorage.getItem('auto-delay')||$('delay').value;
+$('delay').onchange=()=>{
+  const input=$('delay');
+  input.value=Math.min(60,Math.max(.1,Number(input.value)||Number(input.defaultValue)));
+  localStorage.setItem('auto-delay',input.value);syncAuto();
+};
 for(const input of autoModes){
   if(input.value===localStorage.getItem('auto-mode'))input.checked=true;
   input.onchange=()=>{localStorage.setItem('auto-mode',input.value);syncAuto();};

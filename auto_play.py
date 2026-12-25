@@ -6,6 +6,7 @@ from screen_arrow import board_on_screen, square_center
 
 MODES = ("fast", "balanced", "max")
 MAX_DEPTH = 60
+MAX_DELAY = 60  # Seconds.
 RETRY_SECONDS = 1.5  # A played move is normally visible on the board long before this.
 BLOCKED_SECONDS = .2
 TRIES = 3  # After this many, say so and try less often: the game may not have started yet.
@@ -29,11 +30,12 @@ class AutoPlay:
         self._next = 0
         self.mode = None
         self.depth = 1
+        self.delay = 0  # Seconds from this side's turn to its move.
         self.problem = None
 
-    def configure(self, mode, depth):
+    def configure(self, mode, depth, delay=0):
         with self._lock:
-            self.mode, self.depth = mode, depth
+            self.mode, self.depth, self.delay = mode, depth, delay
             self._fen = self.problem = None
 
     def consider(self, window, frame_size, board, orientation, snapshot):
@@ -44,13 +46,18 @@ class AutoPlay:
             fen, line = snapshot["fen"], snapshot["lines"][0]
             if self._closed or self.mode is None:
                 return False
+            now = time.monotonic()
+            own_turn = fen.split()[1] == orientation[0]
             if fen != self._fen:
-                self._fen, self._tries, self._next, self._line, self.problem = fen, 0, 0, None, None
-            if fen.split()[1] != orientation[0]:
+                self._fen, self._tries, self._line, self.problem = fen, 0, None, None
+                self._next = now + self.delay
+                if own_turn and self.delay:
+                    # The engine may have nothing new to report by then.
+                    self._later(self.delay + .01, self._again)
+            if not own_turn:
                 return False
             if line["depth"] < self.depth and snapshot.get("search_state") != "max_depth":
                 return False
-            now = time.monotonic()
             if now < self._next:
                 return False
             # The first try may only be slow to appear, so a second try never changes the move.

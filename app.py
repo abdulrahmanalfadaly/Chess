@@ -19,7 +19,7 @@ from build_id import build_id
 from engine_config import DEPTH_LEVELS
 from engine_service import Engine, engine_path
 from screen_arrow import ScreenArrow, window_handle
-from auto_play import MAX_DEPTH, MODES, AutoPlay
+from auto_play import MAX_DELAY, MAX_DEPTH, MODES, AutoPlay
 
 ROOT = Path(__file__).resolve().parent
 # Uncompressed frame from static/screen-frames.js: magic, frame width and height, then
@@ -173,8 +173,8 @@ class Session:
         # fills the engine's memory, so the next move gets there sooner.
         self.engine.set_depth(None if self.auto.mode else limit)
 
-    def set_auto(self, mode, depth):
-        self.auto.configure(mode, depth)
+    def set_auto(self, mode, depth, delay=0):
+        self.auto.configure(mode, depth, delay)
         self.set_depth(self.depth)
         self.play()
 
@@ -347,9 +347,10 @@ async def capture(websocket: WebSocket):
                     if isinstance(level, str) and level in DEPTH_LEVELS:
                         session.set_depth(DEPTH_LEVELS[level])
                 elif isinstance(control, dict) and control.get("type") == "auto":
-                    mode, depth = control.get("mode"), control.get("depth")
-                    if mode is None or (mode in MODES and type(depth) is int and 1 <= depth <= MAX_DEPTH):
-                        session.set_auto(mode, depth)
+                    mode, depth, delay = control.get("mode"), control.get("depth"), control.get("delay", 0)
+                    if mode is None or (mode in MODES and type(depth) is int and 1 <= depth <= MAX_DEPTH
+                                        and type(delay) in (int, float) and 0 <= delay <= MAX_DELAY):
+                        session.set_auto(mode, depth, delay)
                         updated.set()
             if event.get("bytes"):
                 try:
